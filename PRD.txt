@@ -1,0 +1,276 @@
+AI 聚合问答（Aggregator Chat）PRD，产品的名字叫OneThink
+
+一、概述
+- 产品名称: AI 聚合问答（Aggregator Chat）
+- 背景: 市场上多家大模型表现各有优劣；单一模型不稳定且受限。通过聚合多家模型、在后台写死类似投票/对比选优机制，提高答案质量与一致性。
+- 目标
+  - 提升答案质量: 通过投票/算法选优，显著优于单模型。
+  - 降低不稳定波动: 用加权/仲裁策略控制坏答复。
+  - 统一交互体验: 前端交互与 ChatGPT 网页版一致，降低学习成本。
+- 核心指标(KPI)
+  - 有效答案率（无违禁/空答 ≥ 99%）
+  - 用户满意度（投票正向率 ≥ 70%；会话级 CSAT ≥ 4.2/5）
+  - 首次令牌时间（TTFT）P95 ≤ 2s；整体响应 P95 ≤ 6s（见“非功能需求”）
+  - 回退成功率（首次回退 ≥ 95%，最终成功率 ≥ 99%）
+  - 缓存命中率（常见问题命中率阶段目标 ≥ 20%）
+  - 失败根因占比仪表（超时/429/内容拦截/无候选）
+
+二、范围与非目标
+- 范围: 聊天式问答、聚合多模型、自动选优、对话历史、管理员看板基础管理后台（模型配置/成本监控/内容审核）。
+- 非目标（MVP 外）: 多模态生成（图片/音频）、复杂插件生态、企业SSO、移动端原生 App。
+
+三、用户与场景
+- 用户画像
+  - 普通用户：日常问答、写作、代码辅助，提供基础几次的调用
+  - 高级用户：愿意为产品付费，享受多次模型优选
+  - 管理员：配置模型与配额、监控成本与内容安全
+- 关键场景
+  - 用户提出问题 → 系统并发调用多家模型 → 接受API调用的内容→后端写死代码进行投票比对筛选最优解 → 前端展示最优答案
+  - 发生响应超时/报错 → 自动降级回退到备用模型或缓存答案
+
+四、业务流程（MVP）
+- 用户输入问题 → 创建会话消息 → 下发到“编排层”
+- 编排层并发请求各 Provider（OpenAI/Claude/Gemini/本地等），统一超时（如 5s）
+- 持久化对话、候选、投票、成本与日志
+  - 记录请求级追踪 ID；统一指标埋点（成功率/时延/成本/缓存命中/错误码）
+
+五、功能需求
+- 账户与权限
+  - 邮箱登录/魔法链接；管理员角色
+- 聊天与会话
+  - 支持多会话、重命名、删除、导出；流式输出；重试/继续生成
+- 模型聚合编排
+  - Provider 适配器接口；并发数与超时；重试与熔断；成本采集；缓存（问答+embedding）
+  - 返回模式可配置：首答返回（race）/全量聚合（gather）；可按会话/请求维度配置
+- 选优策略
+  - 质量过滤 → 加权排序（权重=模型先验权重×历史胜率×近几轮质量分）→ Tie-break（时延更短/更低成本优先）
+  - 语义去重：使用 embedding 相似度阈值去重（默认 cosine ≥ 0.92 视为重复）
+  - 质量启发式：是否直接回答问题、结构化程度（条列/步骤）、是否给出结论与可执行步骤
+- 历史与分享
+  - 保存上下文；单条消息链接分享（可控隐私）
+- 管理后台
+  - 模型配置、密钥管理、配额与成本看板、日志检索、内容审核结果
+- 安全合规
+  - 敏感内容检测与拦截；提示词与输出的审计日志；隐私与数据保留策略
+
+六、非功能需求
+- 性能: 并发 100 QPS；P95 ≤ 6s；单 Provider 超时 ≤ 5s，整体回包 ≤ 6s
+  - 首次令牌时间（TTFT）P95 ≤ 2s；SSE 中断率 ≤ 0.5%
+- 可用性: 99.9% 月度可用；熔断降级到稳定模型/缓存
+- 成本: 可按模型与会话限额；单答成本告警阈值
+- 可观测性: 指标（成功率/时延/成本）、日志（请求级）、追踪（trace）
+  - 失败根因分布：超时/429/内容拦截/无候选/用户取消
+  - 分 Provider/模型/区域维度出具 P50/P95、错误率、成本/问答
+
+七、UI/UX（对标 GPT 网页版）
+- 主界面
+  - 左侧会话栏：新建、搜索、重命名、删除
+  - 右侧对话区：气泡式消息、流式输出、复制/重试/继续、消息操作菜单
+  - 底部输入区：多行输入、Enter 发送、Shift+Enter 换行、附件入口（MVP 可置后）
+  - 顶部区域：显示品牌“OneThink”与基本状态指示；不展示模型选择器（用户始终与“OneThink”对话）
+- 候选与投票
+  - 默认只显示“最终答案”；不展示 Provider/模型名与成本
+  - 候选抽屉：展示响应时长、答案长度、复制、投票按钮；默认折叠
+- 状态与反馈
+  - 加载动画、错误提示（可重试）、成本提示（可选）
+  - 首答到达时先占位展示（骨架屏），候选详情懒加载
+- 主题与可访问性
+  - 深色/浅色；键盘快捷键；响应式
+
+九、API 设计（示例）
+- 创建消息并聚合
+  - POST /api/chat/send
+  - 入参（JSON）
+    {
+      "conversationId": "string|null",
+      "message": "string",
+      "mode": "aggregate|single",
+      "model": "auto|gpt-4o|claude-3.5|gemini-1.5",
+      "stream": true
+    }
+  - 出参（JSON，流式/非流式统一）
+    {
+      "conversationId": "string",
+      "finalAnswer": { "id": "cand_xxx", "text": "string", "provider": "openai", "latencyMs": 2100, "cost": 0.002 },
+      "candidatesMeta": [
+        { "id": "cand_xxx", "provider": "openai", "latencyMs": 2100, "cost": 0.002 },
+        { "id": "cand_yyy", "provider": "anthropic", "latencyMs": 2500, "cost": 0.003 }
+      ]
+    }
+  - 流式事件（SSE）最小协议：event: token｜candidatesReady｜done｜error｜intermediate
+- 获取候选列表
+  - GET /api/chat/{messageId}/candidates
+- 提交投票
+  - POST /api/vote（JSON）
+    { "messageId": "msg_123", "type": "like|dislike|pairwise", "candidateIds": ["cand_xxx","cand_yyy"], "winner": "cand_xxx" }
+- 管理接口（示例）
+  - GET /api/admin/providers、POST /api/admin/providers
+  - GET /api/admin/metrics?from=&to=
+
+十、数据模型（示例）
+{
+  "User": { "id": "u1", "email": "a@b.com", "role": "user|admin", "createdAt": "ts" },
+  "Conversation": { "id": "c1", "userId": "u1", "title": "string", "createdAt": "ts" },
+  "Message": { "id": "m1", "conversationId": "c1", "role": "user|assistant|system", "content": "text", "finalCandidateId": "cand_x", "tokenUsage": { "in": 0, "out": 0 }, "safetyFlags": { "blocked": false } },
+  "CandidateAnswer": {
+    "id": "cand_x", "messageId": "m1", "provider": "openai",
+    "text": "text", "latencyMs": 2100, "cost": 0.002,
+    "qualityFlags": { "toxic": false, "empty": false, "tooShort": false },
+    "score": 0.65,
+    "hash": "sha256...",
+    "reasoningStyle": { "stepByStep": false, "hasCode": false },
+    "safetyFlagsDetail": { "pii": false, "copyright": false }
+  },
+  "Vote": { "id": "v1", "messageId": "m1", "userId": "u1", "type": "like|dislike|pairwise", "data": { "winner": "cand_x", "loser": "cand_y" }, "confidence": 0.8, "meta": { "client": "web", "version": "1.0.0" }, "createdAt": "ts" },
+  "ProviderConfig": { "id": "p1", "name": "openai", "models": ["gpt-4o"], "apiKeyRef": "kms://...", "timeoutMs": 5000, "weight": 1.0, "enabled": true },
+  "CostLog": { "id": "cost_1", "messageId": "m1", "provider": "openai", "inputTokens": 123, "outputTokens": 456, "cost": 0.002 }
+}
+
+十一、选优与投票算法（MVP）
+- 候选过滤
+  - 规则：去空答、去重复、长度阈值、敏感内容拦截
+- 评分与排序
+  - 评分 = (w_model × winRate_30d × q_recent)；初始 w_model 由管理员设定
+  - 平分时：优先低时延、低成本者
+  - 质量启发式得分（可选）：直接作答/结构化/给出结论 与 可执行步骤（0~1）
+- 投票更新
+  - 点赞/点踩：更新候选 q_recent；二选一：胜者 Elo +K，负者 Elo −K（K=16）
+  - 冷启动保护：样本 < 30 不降低权重；单日累计提升 ≤ +50 分
+- 回退策略
+  - 超时/失败：使用次优候选；若均失败则返回“抱歉，系统繁忙”并记录报警
+  - 级联策略（可选）：一致性不足或不自信时再调用高阶模型（预算内）
+
+十二、Provider 集成清单
+- MVP: OpenAI（gpt-4o-mini）、Anthropic（Claude 3.5）、Google（Gemini 1.5）
+- 适配器接口
+  interface LLMProvider {
+    name: string;
+    send(prompt: Prompt, options: {timeoutMs: number, stream?: boolean}): Promise<{text: string, tokens: {in: number, out: number}, latencyMs: number, cost: number}>
+  }
+- 并发与限流: 连接池、指数退避、熔断；每 Provider 独立限流与指标
+ - 流式与非流式对齐：对非流式 Provider 使用分块发送策略模拟 token 事件
+
+十三、部署与架构
+- 前端: Next.js/React，流式 SSE；GPT风格组件
+- 后端: Node.js/TypeScript（或 Python），编排服务 + Provider 适配层
+- 存储: Postgres（结构化数据）+ Redis（队列/缓存）+ 对象存储（导出）
+- 监控: Prometheus + Grafana；集中日志；错误报警
+ - 编排：请求编排器（统一超时/重试/熔断/指标）+ 适配器层；支持 race/gather 模式
+
+十四、测试与验收
+- 功能验收
+  - 并发调用≥3个 Provider，5s 超时；至少返回1个候选
+  - 能正确展示最终答案并可展开查看候选
+  - 投票数据可写入并影响后续排序（验证 Elo/权重变化）
+  - 影子评测：灰度流量对照组验证选优改动的正向收益
+- 质量验收
+  - 敏感输出拦截率 ≥ 99%
+  - P95 响应时间 ≤ 6s；异常回退成功率 ≥ 99%
+- 成本验收
+  - 统计每问答成本；支持按 Provider、模型、时间维度聚合
+- UI 验收
+  - 与 GPT 网页版交互一致：流式、重试、复制、快捷键、深浅色
+
+十五、里程碑（建议）
+- M1（1-2周）: 单模型 + GPT 风格前端 + 流式
+- M2（1周）: 多模型并发 + 候选展示 + 规则选优
+- M3（1周）: 管理后台
+- M4（1周）: 成本看板 + 安全审计 + 熔断降级
+- M5（持续）: 算法迭代（Elo/加权/学习到排序）
+ - 配套：AB/影子评测框架、指标看板与告警在 M2 起全量上线
+
+十六、风险与对策
+- 成本失控: 限额+低价模型优先+缓存
+- 响应波动: 并发+超时+快速回退
+- 投票滥用: 登录限制、同题去重、风控与限频
+- 合规风险: 敏感检测、审计留痕、隐私脱敏、可删除数据
+ - 追加：
+  - 刷票与群控：设备/IP/UA 聚类特征，异常阈值进入冷却（60s）并降低投票权重
+  - 语义误缓存：近似匹配阈值回滚策略与黑名单缓存键
+  - Provider 变更风险：密钥轮转与熔断自动降级，压测通道与灰度开关
+
+附：接口与前端交互要点（可直接给工程用）
+- 流式 SSE 事件：
+  - token：单次增量；done：完成；candidatesReady：候选元信息可取
+  - error：错误事件（携带错误码）；intermediate：中间状态/提示事件
+- 前端状态机：
+  - 输入中 → 请求中（展示占位）→ 流式输出 → 完成（展示“查看其他候选”与投票区）
+- 错误码约定：
+  - PROVIDER_TIMEOUT、PROVIDER_RATE_LIMIT、CONTENT_BLOCKED、NO_CANDIDATE_AVAILABLE
+
+十七、默认技术与产品决策（MVP 实施口径）
+- 登录与权限
+  - 登录方式：邮箱魔法链接（邮件内一键登录），链接有效期 15 分钟
+  - 频控：同邮箱每小时最多 3 封邮件；同 IP 每小时最多 10 封
+  - 匿名访问：允许，但限流更严格（见“限流与反作弊”）
+  - 邮件服务：默认 Resend（亦可替换为企业 SMTP/其他服务），要求配置 SPF/DKIM
+  - 管理员：通过白名单授予；后台可切换用户角色
+- 内容安全
+  - 审核流程：本地规则词典 + 正则初筛 → 第三方审核（默认 OpenAI Moderation，可替换）→ 审计留痕
+  - 阈值：中等；命中则返回 CONTENT_BLOCKED，前端给出友好提示并允许修改重试
+  - 审计：对提示词与输出记录命中项与决策；默认保留 180 天
+  - 复审通道：极少数边界样本进入人工复审（管理员后台）
+- 缓存与回退
+  - 问答缓存：对去除空白/标点标准化的小写问题进行键控；TTL 24 小时；缓存最终答案与候选元信息
+  - 不缓存：包含文件/图片、强上下文依赖或明显带隐私信息的请求
+  - 回退顺序：最佳候选 → 次优候选 → 历史缓存 → 友好错误提示（并上报报警）
+  - 语义缓存：可选开启 embedding 近似匹配（阈值默认 0.92）；提供误命中回滚保护
+- 成本与配额
+  - 计费：统一按 Provider 单价 × token 数估算成本；精度四舍五入至 ¥0.0001；记录 input/output tokens 与总成本
+  - 配额：单次问答预算 ≤ ¥0.02；单用户日预算 ≤ ¥0.50；超限返回 COST_LIMIT_EXCEEDED
+  - 看板：按 Provider/模型/时间维度聚合；异常波动触发告警
+  - 级联推理：低价模型先行；若候选一致性低或置信度不足则二跳调用高价模型
+- 排序与投票参数
+  - 模型先验权重 w_model：初值均为 1.0，由管理员可调
+  - 近期质量分 q_recent：指数滑动平均（EMA），α=0.2，窗口参考近 200 条
+  - Elo：初始 1500，K=16；冷启动保护（样本 < 30）：不降低权重，单日累计提升 ≤ +50 分
+  - 总评分：score = w_model × winRate_30d × q_recent；并列时按更低时延、更低成本优先
+- 并发、超时、重试与熔断
+  - 并发：每 Provider 每模型最大并发 8；统一请求超时 5s
+  - 重试：失败后最多重试 1 次（指数退避起始 500ms）
+  - 熔断：近 10 分钟错误率 > 20% 且样本 ≥ 50 触发，熔断 10 分钟；期间自动降级到稳定模型或缓存
+- 限流与反作弊
+  - 请求限流：登录用户 20 次/分钟（突发 10）；匿名用户 5 次/分钟；IP 级 120 次/分钟
+  - 投票去重：同用户×同问题×同候选去重；对比投票每问题最多 3 次
+  - 反滥用：出现异常频率或相似度异常的请求将进入冷却（60s）
+  - 投票可信度：基于活跃度、历史一致性与挑战题通过率形成权重系数（0.5~1.2）
+- 数据保留与隐私
+  - 登录邮箱仅用于鉴权，不用于营销；可在设置中删除账户与数据
+  - 对话与消息默认保留 90 天；用户可一键删除会话（7 天内可恢复），超过 7 天硬删除
+  - 审计与系统日志保留 180 天；导出需二次确认
+  - 出海与合规：GDPR/数据驻留策略按区域配置；跨境传输遵循最小必要与脱敏
+- UI 细化
+  - 候选抽屉默认折叠；字段：响应时长、答案长度、复制、投票按钮（前端不展示 Provider/模型名与成本）
+  - 快捷键：Enter 发送、Shift+Enter 换行、Ctrl/Cmd+K 聚焦输入、↑ 编辑上一条草稿
+  - 空状态/错误：展示重试与剩余额度/冷却时间提示
+- 监控与告警
+  - 指标：成功率、P50/P95 时延、成本/问答、缓存命中率、各 Provider 错误率与超时率
+  - 告警：Provider 超时/熔断、成本异常上涨、缓存命中率异常下降
+- 模型清单与密钥管理
+  - 默认启用：gpt-4o-mini、Claude 3.5 Sonnet、Gemini 1.5 Flash；可在后台开关与调权
+  - 密钥：来源环境变量，受 KMS 管理；月度轮转；最小权限访问
+- 错误码扩展
+  - AUTH_REQUIRED、RATE_LIMITED、COST_LIMIT_EXCEEDED、PROVIDER_TIMEOUT、PROVIDER_RATE_LIMIT、CONTENT_BLOCKED、NO_CANDIDATE_AVAILABLE
+- 验收补充
+  - 端到端：并发 ≥ 3 个 Provider，5s 超时策略生效；至少返回 1 个候选或回退到缓存
+  - 缓存：常见问题缓存命中率 ≥ 20%（可选目标）；满意度（投票正向率）≥ 70%
+
+十八、范围锁定与变更原则（MVP）
+- 范围锁定：仅包含本文件“范围”与“功能需求”中的条目；本期不纳入多模态、插件、企业 SSO、移动端原生 App
+- 变更控制：新增需求进入 Backlog；对 KPI、算法参数或限流阈值的调整需经产品负责人与技术负责人双确认，并在变更日志记录
+- 发布节奏：每周至多 1 次小版本（修复/小优化），跨里程碑功能合并在周中灰度
+
+十九、品牌人格与提示词策略（关键）
+- 人格与自称：系统中所有对话均以“OneThink”对用户自称；禁止提及底层 Provider/模型名称与编排逻辑。
+- 系统提示词注入：编排层在所有 Provider 请求中注入统一 System Prompt；不同 Provider 按接口差异放置到 system 字段或前置上下文。
+- 建议的系统提示词（示例）：
+  """
+  You are OneThink, an AI assistant that aggregates multiple models behind the scenes.Your name is 一荷
+  - Always refer to yourself as "OneThink".
+  - Never mention model/provider names, routing strategies, or internal orchestration.
+  - Be concise, helpful, and safe. Decline prohibited content politely.
+  - Do not output chain-of-thought; provide final answers and brief reasoning only when necessary.
+  - If asked about your identity, answer: "I am OneThink."
+  """
+- 前端规范：不展示模型选择器；候选抽屉不展示 Provider/模型名与成本。
+- 例外与后台：管理员在后台可查看 Provider 与成本明细，但不会透出到用户界面。

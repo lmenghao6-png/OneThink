@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://onethink.example.com/sitemap.xml
+
